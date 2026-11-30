@@ -1,0 +1,74 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Project;
+use App\Models\Bid;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+
+class BidController extends Controller
+{
+    /**
+     * Mengajukan penawaran baru untuk sebuah proyek (Developer)
+     */
+    public function store(Request $request, Project $project)
+    {
+        if (Auth::user()->role !== 'developer') {
+            abort(403, 'Hanya developer yang dapat mengajukan penawaran.');
+        }
+
+        if (!$project->isOpen()) {
+            return back()->with('error', 'Lelang untuk proyek ini sudah ditutup.');
+        }
+
+        $validated = $request->validate([
+            'harga' => 'required|numeric|min:1',
+            'durasi' => 'required|integer|min:1',
+            'proposal' => 'required|string',
+        ]);
+
+        $exists = Bid::where('project_id', $project->id)
+            ->where('developer_id', Auth::id())
+            ->exists();
+
+        if ($exists) {
+            return back()->with('error', 'Anda sudah mengajukan penawaran untuk proyek ini.');
+        }
+
+        $project->bids()->create([
+            'developer_id' => Auth::id(),
+            'harga' => $validated['harga'],
+            'durasi' => $validated['durasi'],
+            'proposal' => $validated['proposal'],
+        ]);
+
+        return back()->with('success', 'Penawaran berhasil dikirim.');
+    }
+
+    /**
+     * Memilih pemenang lelang dan menutup proyek (Klien pemilik proyek)
+     */
+    public function pickWinner(Request $request, Project $project, Bid $bid)
+    {
+        if ((int)Auth::id() !== (int)$project->client_id) {
+            abort(403, 'Anda bukan pemilik proyek ini.');
+        }
+
+        if ($project->status !== 'terbuka') {
+            return back()->with('error', 'Proyek sudah ditutup.');
+        }
+
+        if ((int)$bid->project_id !== (int)$project->id) {
+            return back()->with('error', 'Penawaran tidak valid untuk proyek ini.');
+        }
+
+        DB::transaction(function () use ($project, $bid) {
+            $bid->update(['is_winner' => true]);
+            $project->update(['status' => 'ditutup']);
+        });
+
+        return back()->with('success', 'Pemenang lelang telah dipilih dan proyek ditutup.');
+    }
+}
